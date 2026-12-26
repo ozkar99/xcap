@@ -58,6 +58,26 @@ fn main() {
 
 ```
 
+-   Multi-Monitor & Virtual Desktop Capture
+
+```rust
+use xcap::Monitor;
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let virtual_bounds = Monitor::virtual_display()?;
+    println!("Virtual display: {virtual_bounds:?}");
+
+    // Capture all active monitors composited into one image
+    let desktop = Monitor::capture_all()?;
+    desktop.save("target/virtual_desktop.png")?;
+
+    // Capture a region in global virtual desktop coordinates (can span monitors)
+    let region = Monitor::capture_virtual_region(virtual_bounds.x, virtual_bounds.y, 400, 300)?;
+    region.save("target/virtual_region.png")?;
+    Ok(())
+}
+```
+
 -   Region Capture
 
 ```rust
