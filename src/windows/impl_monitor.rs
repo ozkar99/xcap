@@ -28,7 +28,10 @@ use crate::{
 use super::{
     capture::capture_monitor,
     impl_video_recorder::ImplVideoRecorder,
-    utils::{get_monitor_config, get_process_is_dpi_awareness, load_library},
+    utils::{
+        get_monitor_config, get_process_is_dpi_awareness, load_library,
+        with_per_monitor_dpi_awareness,
+    },
 };
 
 // A 函数与 W 函数区别
@@ -88,15 +91,7 @@ type GetDpiForMonitor = unsafe extern "system" fn(
 ) -> HRESULT;
 
 fn get_hi_dpi_scale_factor(h_monitor: HMONITOR) -> XCapResult<f32> {
-    unsafe {
-        let current_process_is_dpi_awareness: bool =
-            get_process_is_dpi_awareness(GetCurrentProcess())?;
-
-        // 当前进程不感知 DPI，则回退到 GetDeviceCaps 获取 DPI
-        if !current_process_is_dpi_awareness {
-            return Err(XCapError::new("Process not DPI aware"));
-        }
-
+    let (thread_dpi_aware, result) = with_per_monitor_dpi_awareness(|| unsafe {
         let scope_guard_hmodule = load_library(w!("Shcore.dll"))?;
 
         let get_dpi_for_monitor_proc_address =
@@ -113,7 +108,18 @@ fn get_hi_dpi_scale_factor(h_monitor: HMONITOR) -> XCapResult<f32> {
         get_dpi_for_monitor(h_monitor, 0, &mut dpi_x, &mut dpi_y).ok()?;
 
         Ok(dpi_x as f32 / 96.0)
+    });
+
+    if !thread_dpi_aware {
+        let current_process_is_dpi_awareness =
+            unsafe { get_process_is_dpi_awareness(GetCurrentProcess())? };
+        // 当前进程不感知 DPI，则回退到 GetDeviceCaps 获取 DPI
+        if !current_process_is_dpi_awareness {
+            return Err(XCapError::new("Process not DPI aware"));
+        }
     }
+
+    result
 }
 
 pub(super) fn get_scale_factor(h_monitor: HMONITOR) -> XCapResult<f32> {
@@ -179,7 +185,9 @@ impl ImplMonitor {
 
     pub fn from_point(x: i32, y: i32) -> XCapResult<ImplMonitor> {
         let point = POINT { x, y };
-        let h_monitor = unsafe { MonitorFromPoint(point, MONITOR_DEFAULTTONULL) };
+        let (_, h_monitor) = with_per_monitor_dpi_awareness(|| unsafe {
+            MonitorFromPoint(point, MONITOR_DEFAULTTONULL)
+        });
 
         if h_monitor.is_invalid() {
             return Err(XCapError::new("Not found monitor"));
@@ -269,7 +277,7 @@ impl ImplMonitor {
 
     pub fn is_primary(&self) -> XCapResult<bool> {
         let monitor_info_ex_w = get_monitor_info_ex_w(self.h_monitor)?;
-        Ok(monitor_info_ex_w.monitorInfo.dwFlags == MONITORINFOF_PRIMARY)
+        Ok((monitor_info_ex_w.monitorInfo.dwFlags & MONITORINFOF_PRIMARY) != 0)
     }
 
     pub fn is_builtin(&self) -> XCapResult<bool> {

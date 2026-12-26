@@ -1,6 +1,6 @@
 use image::RgbaImage;
 
-use crate::{Monitor, error::XCapResult, platform::impl_window::ImplWindow};
+use crate::{Monitor, Rect, error::XCapResult, platform::impl_window::ImplWindow};
 
 #[derive(Debug, Clone)]
 pub struct Window {
@@ -122,6 +122,15 @@ impl Window {
     /// The GNOME extension and KWin bridge report the frame height in logical units.
     pub fn height(&self) -> XCapResult<u32> {
         self.impl_window.height()
+    }
+    /// Bounding rectangle of this window in virtual desktop coordinates.
+    pub fn bounds(&self) -> XCapResult<Rect> {
+        Ok(Rect::new(
+            self.x()?,
+            self.y()?,
+            self.width()?,
+            self.height()?,
+        ))
     }
     /// The window is minimized.
     pub fn is_minimized(&self) -> XCapResult<bool> {

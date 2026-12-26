@@ -29,7 +29,10 @@ use windows::{
             Registry::{HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ, RegGetValueW},
             Threading::{OpenProcess, PROCESS_ACCESS_RIGHTS},
         },
-        UI::HiDpi::{PROCESS_DPI_AWARENESS, PROCESS_DPI_UNAWARE},
+        UI::HiDpi::{
+            DPI_AWARENESS_CONTEXT, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE, PROCESS_DPI_AWARENESS,
+            PROCESS_DPI_UNAWARE,
+        },
     },
     core::{HRESULT, Interface, PCWSTR, s, w},
 };
@@ -119,6 +122,43 @@ pub(super) fn get_process_dpi_awareness(process: HANDLE) -> XCapResult<PROCESS_D
 
         Ok(process_dpi_awareness)
     }
+}
+
+/// Temporarily switches the calling thread to per-monitor DPI awareness (when
+/// supported on Windows 10 1607+) for the duration of `f`, restoring the
+/// previous context afterwards. Returns whether thread DPI awareness was
+/// applied alongside `f`'s return value.
+pub(super) fn with_per_monitor_dpi_awareness<T>(f: impl FnOnce() -> T) -> (bool, T) {
+    let user32 = load_library(w!("user32.dll")).ok();
+    let restore = user32.as_ref().and_then(|module| {
+        // SAFETY: `user32` stays loaded until after `_guard` drops, and
+        // `SetThreadDpiAwarenessContext` matches the documented Win32 signature.
+        unsafe {
+            let address = GetProcAddress(**module, s!("SetThreadDpiAwarenessContext"))?;
+            let set_context: unsafe extern "system" fn(
+                DPI_AWARENESS_CONTEXT,
+            ) -> DPI_AWARENESS_CONTEXT = mem::transmute(address);
+            let previous = set_context(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE);
+            if previous.0.is_null() {
+                return None;
+            }
+            Some((set_context, previous))
+        }
+    });
+    let applied = restore.is_some();
+    let _guard = guard(restore, |restore| {
+        if let Some((set_context, previous)) = restore {
+            // SAFETY: `user32` remains loaded until after `_guard` drops, and
+            // `previous` is a valid context returned by `set_context`.
+            unsafe {
+                set_context(previous);
+            }
+        }
+    });
+    let result = f();
+    drop(_guard);
+    drop(user32);
+    (applied, result)
 }
 
 pub(super) fn load_library(
